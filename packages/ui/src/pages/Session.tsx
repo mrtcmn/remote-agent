@@ -394,14 +394,23 @@ export function SessionPage() {
   });
   const isLocalMode = versionInfo?.mode === 'local';
 
-  const [codeSrc, setCodeSrc] = useState<string | null>(null);
+  const [codeSrc, setCodeSrcState] = useState<string | null>(null);
+  // The panel belongs to the session: it is open again when the user returns.
+  // ponytail: a flag per session in localStorage; rows of deleted sessions stay.
+  const codeKey = `ra.code-open.${id}`;
+  const setCodeSrc = (src: string | null) => {
+    try { src ? localStorage.setItem(codeKey, '1') : localStorage.removeItem(codeKey); } catch { /* no storage */ }
+    setCodeSrcState(src);
+  };
   const openEditorMutation = useMutation({
     mutationFn: (folder: string) => api.openEditor(folder, ownerMachine),
     // The API serves code-server at /code; another machine's sits under /code/m/<id>.
     // A machine older than 1.3.1 has no proxy and answers with its direct URL. That is
     // plain http on another host, which the desktop app's webview refuses to frame (App
     // Transport Security), so it opens outside, as it did before the panel existed.
-    onSuccess: (data) => {
+    onSuccess: (data, folder) => {
+      // The user went to another session while code-server started.
+      if (folder !== activeProject?.localPath) return;
       if (!data.path) {
         if (data.url) window.open(data.url, '_blank');
         return;
@@ -414,6 +423,16 @@ export function SessionPage() {
   });
 
   const canOpenEditor = !!editorStatus?.configured && !!activeProject?.localPath;
+  // Another session: its own panel state, not the last session's editor.
+  useEffect(() => { setCodeSrcState(null); }, [id]);
+  // Open the panel again, through the start request, so a stopped code-server starts.
+  const editorFolder = canOpenEditor ? activeProject!.localPath : null;
+  useEffect(() => {
+    let wasOpen = false;
+    try { wasOpen = localStorage.getItem(codeKey) === '1'; } catch { /* no storage */ }
+    if (wasOpen && editorFolder) openEditorMutation.mutate(editorFolder);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [codeKey, editorFolder]);
   // A local editor cannot open a path that lives on another machine.
   const canOpenLocalEditor = isLocalMode && ownerMachine === 'self' && !!activeProject?.localPath;
   const activeTerminals = useMemo(
