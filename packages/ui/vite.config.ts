@@ -27,6 +27,11 @@ export default defineConfig({
         target: `ws://localhost:${API_PORT}`,
         ws: true,
       },
+      // code-server (the VS Code panel) lives on the API port, HTTP and WebSocket.
+      '/code': {
+        target: `http://localhost:${API_PORT}`,
+        ws: true,
+      },
     },
   },
   // The diff worker lazy-loads its highlighter, so it must build as ES modules.

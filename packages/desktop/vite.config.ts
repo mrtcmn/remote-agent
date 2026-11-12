@@ -38,6 +38,11 @@ export default defineConfig({
         target: `ws://127.0.0.1:${API_PORT}`,
         ws: true,
       },
+      // code-server (the VS Code panel) lives on the API port, HTTP and WebSocket.
+      "/code": {
+        target: `http://127.0.0.1:${API_PORT}`,
+        ws: true,
+      },
     },
     fs: {
       // Allow Vite to serve files from the UI package source directly.
