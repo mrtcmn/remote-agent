@@ -380,8 +380,10 @@ export function SessionPage() {
   });
 
   const { data: editorStatus } = useQuery({
-    queryKey: ['editor-status'],
-    queryFn: () => api.editorStatus(),
+    // Per machine: the answer of the desktop app (no code-server) must not hide
+    // the entry for a session that runs on a server.
+    queryKey: ['editor-status', ownerMachine],
+    queryFn: () => api.editorStatus(ownerMachine),
     staleTime: 60000,
   });
 
@@ -394,7 +396,7 @@ export function SessionPage() {
 
   const [codeSrc, setCodeSrc] = useState<string | null>(null);
   const openEditorMutation = useMutation({
-    mutationFn: (folder: string) => api.openEditor(folder),
+    mutationFn: (folder: string) => api.openEditor(folder, ownerMachine),
     // The API serves code-server at /code; another machine's sits under /code/m/<id>.
     // A machine older than 1.3.1 has no proxy and answers with its direct URL. That is
     // plain http on another host, which the desktop app's webview refuses to frame (App

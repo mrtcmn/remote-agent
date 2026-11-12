@@ -601,14 +601,15 @@ export const api = {
 
   // ─── Code Editor ──────────────────────────────────────────────────────────
 
-  openEditor: (folder: string) =>
+  openEditor: (folder: string, machineId?: string) =>
     // `path` from 1.3.1 on (the /code proxy); `url` from an older machine (its own port).
     request<{ path?: string; url?: string; status: string }>('/editor/open', {
       method: 'POST',
       body: JSON.stringify({ folder }),
+      machineId,
     }),
-  editorStatus: () =>
-    request<{ status: string; configured: boolean }>('/editor/status'),
+  editorStatus: (machineId?: string) =>
+    request<{ status: string; configured: boolean }>('/editor/status', { machineId }),
   editorHeartbeat: () =>
     request<{ status: string }>('/editor/heartbeat', { method: 'POST' }),
 
