@@ -113,16 +113,20 @@ export const previewRoutes = new Elysia({ prefix: '/preview' })
   // sends no CORS headers.
   .get('/inspector', async ({ query, set }) => {
     const targets = await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)
-      .then((r) => r.json() as Promise<{ type: string; url: string; devtoolsFrontendUrl?: string }[]>)
+      .then((r) => r.json() as Promise<{ type: string; url: string; webSocketDebuggerUrl?: string }[]>)
       .catch(() => []);
     // An open inspector is a page too; never inspect the inspector.
-    const pages = targets.filter((t) => t.type === 'page' && t.devtoolsFrontendUrl && !t.url.includes('/devtools/'));
+    const pages = targets.filter((t) => t.type === 'page' && t.webSocketDebuggerUrl && !t.url.includes('/devtools/'));
     const page = pages.find((t) => t.url === query.url) ?? pages[0];
     if (!page) {
       set.status = 404;
       return { error: `No browser page on CDP port ${CDP_PORT}` };
     }
-    return { url: `http://127.0.0.1:${CDP_PORT}${page.devtoolsFrontendUrl}` };
+    // Not devtoolsFrontendUrl: Chrome 147 makes it an absolute appspot URL, and
+    // prefixing the port made an invalid URL that took the CEF app down. The
+    // frontend CEF serves itself works offline and always matches its version.
+    const ws = page.webSocketDebuggerUrl!.replace(/^ws:\/\//, '');
+    return { url: `http://127.0.0.1:${CDP_PORT}/devtools/inspector.html?ws=${ws}` };
   }, {
     query: t.Object({ url: t.Optional(t.String()) }),
   })
