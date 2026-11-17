@@ -22,6 +22,8 @@ import { masterSyncService } from './services/master-sync';
 import { machineProxyPlugin, resolveCallerUserId, openSocketUpstream, openTunnelUpstream } from './plugins/machine-proxy';
 import { startCdpBridge, PANEL_CDP_PREFIX } from './services/browser-preview/cdp-bridge';
 import { CDP_PORT, viewers } from './routes/preview.routes';
+import { netConnect, NET_CONNECT_PATH, NET_CONNECT_READY } from './plugins/net-connect';
+import { startPanelProxy, panelProxy } from './services/net/panel-proxy';
 import { machineFetch } from './services/machines/resolve';
 import { isLocalMode as localMode } from './config/mode';
 import { codeProxy } from './plugins/code-proxy';
@@ -111,6 +113,9 @@ const app = new Elysia()
   .use(localMode()
     ? codeProxy({ prefix: PANEL_CDP_PREFIX, port: CDP_PORT, authorize: resolveCallerUserId })
     : new Elysia())
+
+  // A TCP connection from this machine, for the owner's browser panel elsewhere.
+  .use(netConnect)
 
   // Tunnel endpoint — paired secondaries connect here and hold it open.
   .use(machineTunnelRoute)
@@ -220,6 +225,29 @@ process.on('SIGINT', async () => {
 });
 
 export type App = typeof app;
+
+// The desktop app's browser panel sends its traffic through this proxy, so the
+// panel of a remote session can use the network of that session's machine.
+if (localMode()) {
+  try {
+    panelProxy.current = startPanelProxy({
+      port: CDP_PORT + 1,
+      ownPorts: [CDP_PORT],
+      ready: NET_CONNECT_READY,
+      openRemote: async (route, host, port, handlers) => {
+        const target = await resolveMachine(route.machineId, route.userId);
+        if (!target) throw new Error('The machine is not reachable');
+        const path = `${NET_CONNECT_PATH}?host=${encodeURIComponent(host)}&port=${port}`;
+        return target.kind === 'tunnel'
+          ? openTunnelUpstream(target.machineId, path, handlers)
+          : openSocketUpstream(target, path, { upstream: null, buffered: [], closed: false }, handlers);
+      },
+    });
+    console.log(`  - Panel proxy: socks5://127.0.0.1:${CDP_PORT + 1}`);
+  } catch (err) {
+    console.warn('[panel-proxy] not started:', (err as Error).message);
+  }
+}
 
 // A server has no browser panel of its own. Its agents reach the panel of the
 // desktop app that views the session, through this loopback CDP endpoint.

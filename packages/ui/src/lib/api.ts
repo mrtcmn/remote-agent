@@ -596,6 +596,9 @@ export const api = {
       `/preview/open${viewing ? `?viewing=${encodeURIComponent(viewing)}` : ''}`),
   closeBrowser: (sessionId: string) =>
     request<{ closed: boolean }>(`/preview/open/${sessionId}`, { method: 'DELETE' }),
+  /** Whose network the desktop app's panel uses: a machine id, or null for this machine. */
+  setPanelNetwork: (machineId: string | null) =>
+    request<{ machineId: string | null }>('/preview/network', { method: 'PUT', body: JSON.stringify({ machineId }) }),
   getInspectorUrl: (pageUrl: string) =>
     request<{ url: string }>(`/preview/inspector?url=${encodeURIComponent(pageUrl)}`),
 

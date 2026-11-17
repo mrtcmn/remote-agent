@@ -1130,6 +1130,10 @@ export function SessionPage() {
                 openedAt={nativeBrowser.at}
                 agentUntil={nativeBrowser.agentUntil}
                 viewer={nativeBrowser.viewer}
+                machine={ownerMachine === 'self' ? undefined : {
+                  id: ownerMachine,
+                  name: useActiveMachine.getState().name,
+                }}
                 resizing={resizingBrowser}
                 onClose={async () => {
                   try { await api.closeBrowser(id!); } catch {}

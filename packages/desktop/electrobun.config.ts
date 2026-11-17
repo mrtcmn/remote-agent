@@ -48,7 +48,15 @@ export default {
       defaultRenderer: "native",
       // Electrobun's own toggleDevTools still looks for 9222-9232, so the UI's
       // Inspector button opens the frontend on this port itself.
-      chromiumFlags: { "remote-debugging-port": CDP_PORT },
+      // The panel's traffic goes to the API's panel proxy (CDP port + 1), which
+      // sends it to this Mac or to the machine of the session. <-loopback>: without
+      // it Chromium never sends localhost to a proxy. The app window is WKWebView,
+      // so these flags do not touch it.
+      chromiumFlags: {
+        "remote-debugging-port": CDP_PORT,
+        "proxy-server": `socks5://127.0.0.1:${Number(CDP_PORT) + 1}`,
+        "proxy-bypass-list": "<-loopback>",
+      },
       // WKWebView hides navigator.mediaDevices entirely unless the host app
       // declares a microphone usage string; electrobun derives the Info.plist
       // key (NSMicrophoneUsageDescription) from this entitlement.

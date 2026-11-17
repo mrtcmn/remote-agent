@@ -5,6 +5,7 @@ import { requireAuth } from '../auth/middleware';
 import { getDefaultPort } from '../config/paths';
 import { isLocalMode } from '../config/mode';
 import { CALLER_MACHINE_HEADER } from '../plugins/machine-proxy';
+import { panelProxy } from '../services/net/panel-proxy';
 
 /** The desktop app's browser panel (a CEF webview) listens here for CDP; its
  *  chromiumFlags in packages/desktop/electrobun.config.ts must match. */
@@ -108,6 +109,18 @@ export const previewRoutes = new Elysia({ prefix: '/preview' })
     query: t.Object({ viewing: t.Optional(t.String()) }),
   })
   .delete('/open/:sessionId', ({ params }) => ({ closed: opened.delete(params.sessionId) }))
+
+  // Whose network the panel uses: a machine id, or null for this machine.
+  .put('/network', ({ body, user, set }) => {
+    if (!panelProxy.current) {
+      set.status = 404;
+      return { error: 'This machine has no browser panel' };
+    }
+    panelProxy.current.setRoute(body.machineId ? { machineId: body.machineId, userId: user!.id } : null);
+    return { machineId: body.machineId };
+  }, {
+    body: t.Object({ machineId: t.Nullable(t.String()) }),
+  })
 
   // DevTools for the panel's page. The UI cannot read /json/list itself: CDP
   // sends no CORS headers.

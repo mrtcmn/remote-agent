@@ -72,21 +72,19 @@ const CURSOR_JS = `(() => {
   }, true);
 })();`;
 
-const urlOf = (detail: unknown) => (typeof detail === 'string' ? detail : (detail as { url?: string })?.url ?? '');
+/** Electrobun stops the whole app when a view gets a URL that it cannot parse. */
+export const safeUrl = (raw: string): string | null => {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;
+  } catch {
+    return null;
+  }
+};
 
-/**
- * The agent's browser in the desktop app: a real Chromium (CEF) view that fills
- * the panel. agent-browser attaches to it over CDP, so the user watches the
- * exact page the agent drives — and can take over or inspect it.
- */
-export function NativeBrowser({
-  url,
-  openedAt,
-  agentUntil = 0,
-  viewer,
-  resizing,
-  onClose,
-}: {
+const NET_KEY = 'ra.panel-net-local';
+
+interface PanelProps {
   url: string;
   /** Changes on every open_browser call, so a repeat of the same URL reloads it. */
   openedAt: number;
@@ -97,13 +95,88 @@ export function NativeBrowser({
   /** While the panel edge is dragged, the native view lets the mouse through. */
   resizing: boolean;
   onClose: () => void;
+}
+
+/**
+ * The panel of a session. For a session on another machine, the panel's traffic
+ * goes through that machine (the API's panel proxy), so `localhost` is the
+ * machine of the session. The switch in the header changes it to this Mac.
+ */
+export function NativeBrowser(props: PanelProps & { machine?: { id: string; name: string } }) {
+  const { machine } = props;
+  const [onThisMac, setOnThisMac] = useState(() => {
+    try { return localStorage.getItem(NET_KEY) === '1'; } catch { return false; }
+  });
+  const route = machine && !onThisMac ? machine.id : null;
+  /** The route the proxy has now; undefined while the change is on its way. */
+  const [active, setActive] = useState<string | null | undefined>(undefined);
+  // The page the user is on, so a network change loads it again and not the first URL.
+  const last = useRef({ at: props.openedAt, url: props.url });
+  if (last.current.at !== props.openedAt) last.current = { at: props.openedAt, url: props.url };
+
+  useEffect(() => {
+    let live = true;
+    setActive(undefined);
+    // The view must not load before the proxy has the route.
+    api.setPanelNetwork(route).catch(() => {}).then(() => { if (live) setActive(route); });
+    return () => { live = false; };
+  }, [route]);
+
+  if (active === undefined) return <div className="h-full" />;
+  return (
+    <Panel
+      key={active ?? 'self'}
+      {...props}
+      startUrl={last.current.url}
+      onAddress={(url) => { last.current.url = url; }}
+      network={machine && {
+        label: onThisMac ? 'this Mac' : machine.name,
+        toggle: () => {
+          try { onThisMac ? localStorage.removeItem(NET_KEY) : localStorage.setItem(NET_KEY, '1'); } catch {}
+          setOnThisMac(!onThisMac);
+        },
+      }}
+    />
+  );
+}
+
+const urlOf = (detail: unknown) => (typeof detail === 'string' ? detail : (detail as { url?: string })?.url ?? '');
+
+/**
+ * The agent's browser in the desktop app: a real Chromium (CEF) view that fills
+ * the panel. agent-browser attaches to it over CDP, so the user watches the
+ * exact page the agent drives — and can take over or inspect it.
+ */
+function Panel({
+  url,
+  openedAt,
+  agentUntil = 0,
+  viewer,
+  resizing,
+  onClose,
+  startUrl,
+  onAddress,
+  network,
+}: PanelProps & {
+  startUrl: string;
+  onAddress: (url: string) => void;
+  network?: { label: string; toggle: () => void };
 }) {
   const ref = useRef<WebviewTag>(null);
   const inspectorRef = useRef<WebviewTag>(null);
-  const [address, setAddress] = useState(url);
+  const [address, setAddress] = useState(startUrl);
+  const [invalid, setInvalid] = useState(false);
+  /** The only way a URL gets to the view. */
+  const load = (raw: string) => {
+    const next = safeUrl(raw);
+    setInvalid(!next);
+    if (next) ref.current?.loadURL(next);
+  };
   /** DevTools frontend URL while the inspector is open. */
   const [inspector, setInspector] = useState<string | null>(null);
-  const [initialUrl] = useState(url);
+  const [initialUrl] = useState(() => safeUrl(startUrl));
+  const onAddressRef = useRef(onAddress);
+  onAddressRef.current = onAddress;
   const agentUntilRef = useRef(agentUntil);
   agentUntilRef.current = agentUntil;
 
@@ -112,6 +185,7 @@ export function NativeBrowser({
     if (!view) return;
     const onNavigate = (e: CustomEvent) => {
       const next = urlOf(e.detail);
+      if (next) onAddressRef.current(next);
       if (next && document.activeElement?.tagName !== 'INPUT') setAddress(next);
     };
     // Each new document needs the script and the flag again.
@@ -130,7 +204,7 @@ export function NativeBrowser({
   const firstOpen = useRef(openedAt);
   useEffect(() => {
     if (openedAt === firstOpen.current) return;
-    ref.current?.loadURL(url);
+    load(url);
     setAddress(url);
   }, [url, openedAt]);
 
@@ -160,7 +234,7 @@ export function NativeBrowser({
     let next = address.trim();
     if (!next) return;
     if (!/^[a-z]+:/i.test(next)) next = `http://${next}`;
-    ref.current?.loadURL(next);
+    load(next);
     setAddress(next);
   };
 
@@ -183,8 +257,21 @@ export function NativeBrowser({
           onKeyDown={onKeyDown}
           onFocus={(e) => e.currentTarget.select()}
           spellCheck={false}
-          className="mx-1 h-6 min-w-0 flex-1 rounded-md border border-border/60 bg-background px-2 font-mono text-[11px] text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+          className={cn(
+            'mx-1 h-6 min-w-0 flex-1 rounded-md border bg-background px-2 font-mono text-[11px] text-foreground focus:outline-none focus:ring-1 focus:ring-ring',
+            invalid ? 'border-destructive' : 'border-border/60',
+          )}
         />
+        {network && (
+          <button
+            type="button"
+            onClick={network.toggle}
+            title="The network that this panel uses. Click to change it. The page loads again."
+            className="mr-1 shrink-0 rounded-md px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+          >
+            Network: {network.label}
+          </button>
+        )}
         {viewer && (
           <span
             title={viewer === 'none' ? 'The machine of this session has no path back to this desktop app.' : 'The agent can drive this panel.'}
@@ -196,7 +283,12 @@ export function NativeBrowser({
         <IconButton label="Inspector" onClick={toggleInspector}><SquareCode className="size-3.5" /></IconButton>
         <IconButton label="Close browser" onClick={onClose}><X className="size-3.5" /></IconButton>
       </div>
-      <electrobun-webview
+      {!initialUrl && (
+        <div className="flex flex-1 items-center justify-center p-4 text-xs text-muted-foreground">
+          This URL is not valid. Close the panel and open it with an http or https address.
+        </div>
+      )}
+      {initialUrl && <electrobun-webview
         ref={ref}
         src={initialUrl}
         renderer="cef"
@@ -205,7 +297,7 @@ export function NativeBrowser({
         // Inline, not classes: Electrobun's stylesheet pins the tag to 800x300,
         // and React 18 does not map className onto a custom element.
         style={{ display: 'block', width: '100%', flex: '1 1 0%', minHeight: 0 }}
-      />
+      />}
       {inspector && (
         <electrobun-webview
           ref={inspectorRef}
