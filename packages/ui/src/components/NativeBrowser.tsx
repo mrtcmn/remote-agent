@@ -193,11 +193,14 @@ function Panel({
   const load = (raw: string) => {
     const next = safeUrl(raw);
     setInvalid(!next);
-    if (next) ref.current?.loadURL(next);
+    if (!next) return;
+    // No view yet (the panel started with an invalid URL): this URL starts it.
+    if (ref.current) ref.current.loadURL(next);
+    else setInitialUrl(next);
   };
   /** DevTools frontend URL while the inspector is open. */
   const [inspector, setInspector] = useState<string | null>(null);
-  const [initialUrl] = useState(() => safeUrl(startUrl));
+  const [initialUrl, setInitialUrl] = useState(() => safeUrl(startUrl));
   const onAddressRef = useRef(onAddress);
   onAddressRef.current = onAddress;
   const agentUntilRef = useRef(agentUntil);
@@ -208,7 +211,8 @@ function Panel({
     if (!view) return;
     const onNavigate = (e: CustomEvent) => {
       const next = urlOf(e.detail);
-      if (next) onAddressRef.current(next);
+      // Not about:blank: the panel starts again from this URL after a network change.
+      if (safeUrl(next)) onAddressRef.current(next);
       if (next && document.activeElement?.tagName !== 'INPUT') setAddress(next);
     };
     // Each new document needs the script and the flag again.
@@ -222,7 +226,8 @@ function Panel({
       view.off('did-navigate-in-page', onNavigate);
       view.off('dom-ready', onReady);
     };
-  }, []);
+    // The view can start later, when the first URL was not valid.
+  }, [initialUrl]);
 
   // The first URL loads through the src attribute; later opens navigate.
   const firstOpen = useRef(openedAt);
@@ -309,7 +314,7 @@ function Panel({
       </div>
       {!initialUrl && (
         <div className="flex flex-1 items-center justify-center p-4 text-xs text-muted-foreground">
-          This URL is not valid. Close the panel and open it with an http or https address.
+          This URL is not valid. Type an http or https address.
         </div>
       )}
       {initialUrl && <electrobun-webview
