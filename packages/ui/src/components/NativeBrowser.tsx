@@ -23,6 +23,7 @@ declare global {
         ref?: React.Ref<WebviewTag>;
         src?: string;
         renderer?: 'cef' | 'native';
+        preload?: string;
         masks?: string;
       };
     }
@@ -140,6 +141,28 @@ export function NativeBrowser(props: PanelProps & { machine?: { id: string; name
   );
 }
 
+/**
+ * A click on a button of Chromium's own page dialog (alert, confirm, prompt,
+ * "leave this page?") stops the whole app: the embedded Chromium calls an object
+ * that is not there (SIGSEGV in NSAlert didEndAlert). So the page never opens one.
+ * ponytail: confirm() answers yes and prompt() gives its default, with no dialog.
+ * Draw the dialog in the app (a `dialog` event from here) when a page needs a real answer.
+ */
+const NO_DIALOGS_JS = `(() => {
+  if (window.__raNoDialogs) return;
+  window.__raNoDialogs = true;
+  window.alert = (m) => console.log('[alert]', m);
+  window.confirm = (m) => { console.log('[confirm]', m); return true; };
+  window.prompt = (m, d) => { console.log('[prompt]', m); return d === undefined ? null : d; };
+  try {
+    const p = BeforeUnloadEvent.prototype;
+    p.preventDefault = function () {};
+    Object.defineProperty(p, 'returnValue', { get: () => '', set() {}, configurable: true });
+    window.onbeforeunload = null;
+    Object.defineProperty(window, 'onbeforeunload', { get: () => null, set() {}, configurable: true });
+  } catch (e) {}
+})();`;
+
 const urlOf = (detail: unknown) => (typeof detail === 'string' ? detail : (detail as { url?: string })?.url ?? '');
 
 /**
@@ -189,7 +212,8 @@ function Panel({
       if (next && document.activeElement?.tagName !== 'INPUT') setAddress(next);
     };
     // Each new document needs the script and the flag again.
-    const onReady = () => view.executeJavascript(`window.__raAgentUntil = ${agentUntilRef.current};${CURSOR_JS}`);
+    // NO_DIALOGS_JS again: the preload is the early run, this one is the sure run.
+    const onReady = () => view.executeJavascript(`${NO_DIALOGS_JS}window.__raAgentUntil = ${agentUntilRef.current};${CURSOR_JS}`);
     view.on('did-navigate', onNavigate);
     view.on('did-navigate-in-page', onNavigate);
     view.on('dom-ready', onReady);
@@ -291,6 +315,7 @@ function Panel({
       {initialUrl && <electrobun-webview
         ref={ref}
         src={initialUrl}
+        preload={NO_DIALOGS_JS}
         renderer="cef"
         // Dialogs drawn by the app would sit under the native view; cut them out.
         masks="[role=dialog]"
