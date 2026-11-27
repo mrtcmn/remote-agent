@@ -5,6 +5,7 @@ import { machineTunnel } from '../services/machine-tunnel/server';
 import { directAddress } from '../services/direct-address';
 import { networkMap } from '../services/machines/network';
 import { signTicket, TICKET_TTL_MS } from '../services/machines/ticket';
+import { credentialBundle, sealBundle } from '../services/master-sync/credentials';
 
 export const machineRoutes = new Elysia({ prefix: '/machines' })
   // ─── Public: pair with a pairing token ────────────────────────────────
@@ -69,6 +70,17 @@ export const machineRoutes = new Elysia({ prefix: '/machines' })
         // out to it and get a 502 from our relay.
         .map(({ tokenHash, ...rest }) => ({ ...rest, online: machineTunnel.isOnline(rest.id) })),
     };
+  })
+
+  // A paired secondary pulls the owner's SSH keys and GitHub Apps, sealed with
+  // its machine token. Only the token itself unlocks this: not a cookie, not a ticket.
+  .get('/me/credentials', async ({ user, session, request, set }) => {
+    const token = request.headers.get('authorization')?.match(/^Bearer (.+)$/)?.[1]?.trim();
+    if (!token || !session?.id.startsWith('machine:')) {
+      set.status = 403;
+      return { error: 'Machine token required' };
+    }
+    return { box: sealBundle(await credentialBundle(user!.id), token) };
   })
 
   // Proves who answered on a direct address: the caller compares the id.

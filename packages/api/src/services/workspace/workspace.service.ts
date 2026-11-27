@@ -95,6 +95,16 @@ export class WorkspaceService {
     return normalized;
   }
 
+  /** Writes a key file for a key that a master shares; returns its path. */
+  async writeSharedSSHKey(userId: string, keyId: string, privateKey: string): Promise<string> {
+    const dir = join(this.sshKeysRoot, userId);
+    await mkdir(dir, { recursive: true });
+    const path = join(dir, `${keyId.replace(/[^\w-]/g, '_')}_id_rsa`);
+    await writeFile(path, this.normalizeSSHKey(privateKey), { mode: 0o600 });
+    await chmod(path, 0o600);
+    return path;
+  }
+
   async storeSSHKey(userId: string, privateKey: string, publicKey?: string): Promise<string> {
     const userKeysDir = join(this.sshKeysRoot, userId);
     await mkdir(userKeysDir, { recursive: true });

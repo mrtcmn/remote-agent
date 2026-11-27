@@ -4,9 +4,11 @@ import { machineTunnelClient } from '../machine-tunnel/client';
 import type { PairedMaster } from '../../db/schema';
 import { APP_VERSION } from '../../config/version';
 import { directAddress } from '../direct-address';
+import { applyBundle, openBundle } from './credentials';
 
 const HEARTBEAT_INTERVAL_MS = 30 * 1000;
 const HEARTBEAT_TIMEOUT_MS = 10 * 1000;
+const CREDENTIALS_INTERVAL_MS = 5 * 60 * 1000;
 
 // Lightweight shape of what /api/machines/me/peers returns per machine.
 export interface PeerSummary {
@@ -25,6 +27,7 @@ class MasterSyncService {
   private peersByMaster = new Map<string, PeerSummary[]>();
   private hubDirectUrl = new Map<string, string | null>();
   private inflight = false;
+  private credentialsPulledAt = new Map<string, number>();
 
   async initialize(): Promise<void> {
     if (this.timer) return;
@@ -91,6 +94,8 @@ class MasterSyncService {
       await this.heartbeat(master);
       const peers = await this.fetchPeers(master);
       this.peersByMaster.set(master.id, peers);
+      await this.pullCredentials(master)
+        .catch((err) => console.error(`[master-sync] credentials from ${master.name}:`, (err as Error).message));
       await pairedMastersService.recordSync(master.id, { success: true });
     } catch (err) {
       this.peersByMaster.delete(master.id);
@@ -99,6 +104,18 @@ class MasterSyncService {
         error: (err as Error).message,
       });
     }
+  }
+
+  /** Copies the master's SSH keys and GitHub Apps here, at most every few minutes. */
+  private async pullCredentials(master: PairedMaster): Promise<void> {
+    if (Date.now() - (this.credentialsPulledAt.get(master.id) ?? 0) < CREDENTIALS_INTERVAL_MS) return;
+    const res = await this.call(master, '/api/machines/me/credentials', { method: 'GET' });
+    // An older master has no such route: nothing to share, and not an error.
+    if (res.status === 404) return;
+    if (!res.ok) throw new Error(`Credentials fetch failed: HTTP ${res.status}`);
+    const { box } = await res.json() as { box: string };
+    await applyBundle(master, openBundle(box, master.machineToken));
+    this.credentialsPulledAt.set(master.id, Date.now());
   }
 
   private async heartbeat(master: PairedMaster): Promise<void> {
