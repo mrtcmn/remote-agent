@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { db } from '../../db';
 import { appSettings } from '../../db/schema';
-import { decrypt, encrypt } from '../crypto/secret-box';
+import { decryptOrEmpty, encrypt } from '../crypto/secret-box';
 
 const KEY = 'llm_engine';
 
@@ -37,7 +37,7 @@ class LLMSettingsService {
         provider: s.provider ?? DEFAULT.provider,
         baseUrl: s.baseUrl ?? '',
         model: s.model ?? '',
-        apiKey: s.apiKeyEnc ? decrypt(Buffer.from(s.apiKeyEnc, 'base64')) : '',
+        apiKey: s.apiKeyEnc ? decryptOrEmpty(Buffer.from(s.apiKeyEnc, 'base64'), 'LLM key') : '',
       };
     }
     console.log(`LLM engine: ${this.cfg.provider}${this.cfg.model ? ` (${this.cfg.model})` : ''}`);

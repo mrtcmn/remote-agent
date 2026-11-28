@@ -1,7 +1,8 @@
 // AES-256-GCM secret box for SSH credentials at rest.
 // Master key is auto-generated on first run and stored in the config dir with
 // mode 0600 — no env var required. Blob layout: iv(12) | authTag(16) | ciphertext.
-import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
+import { randomBytes, createCipheriv, createDecipheriv, createHash } from 'node:crypto';
+import { isRemoteMode } from '../../config/mode';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { getConfigRoot } from '../../config/paths';
@@ -18,6 +19,13 @@ function keyPath(): string {
 // ponytail: single on-disk key, no rotation. Add a keyring + version byte only if rotation is ever needed.
 function loadKey(): Buffer {
   if (cachedKey) return cachedKey;
+  // Docker: /app/config is not a volume, so a new container (an upgrade) lost
+  // secret.key and every saved secret with it. JWT_SECRET lives in the host's
+  // .env and survives, so the key comes from it there.
+  if (isRemoteMode() && process.env.JWT_SECRET) {
+    cachedKey = createHash('sha256').update(`secret-box\0${process.env.JWT_SECRET}`).digest();
+    return cachedKey;
+  }
   const path = keyPath();
   if (existsSync(path)) {
     cachedKey = readFileSync(path);
@@ -35,6 +43,19 @@ export function encrypt(plaintext: string): Buffer {
   const cipher = createCipheriv('aes-256-gcm', loadKey(), iv);
   const ct = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
   return Buffer.concat([iv, cipher.getAuthTag(), ct]);
+}
+
+/**
+ * decrypt() for a saved setting read at startup: a secret from an older key
+ * gives '' and a warning, so the server still starts and the user enters it again.
+ */
+export function decryptOrEmpty(blob: Buffer, what: string): string {
+  try {
+    return decrypt(blob);
+  } catch {
+    console.warn(`[secret-box] cannot decrypt the saved ${what}: the key changed. Enter it again in Settings.`);
+    return '';
+  }
 }
 
 export function decrypt(blob: Buffer): string {

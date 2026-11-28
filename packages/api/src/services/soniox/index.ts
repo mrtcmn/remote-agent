@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { db } from '../../db';
 import { appSettings } from '../../db/schema';
-import { decrypt, encrypt } from '../crypto/secret-box';
+import { decryptOrEmpty, encrypt } from '../crypto/secret-box';
 
 const KEY = 'soniox';
 
@@ -19,7 +19,7 @@ class SonioxSettingsService {
     const row = rows[0];
     if (row) {
       const s = JSON.parse(row.value) as Stored;
-      this.apiKey = s.apiKeyEnc ? decrypt(Buffer.from(s.apiKeyEnc, 'base64')) : '';
+      this.apiKey = s.apiKeyEnc ? decryptOrEmpty(Buffer.from(s.apiKeyEnc, 'base64'), 'Soniox key') : '';
     }
   }
 
